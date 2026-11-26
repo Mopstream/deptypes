@@ -1,37 +1,198 @@
+\import Arith.Nat (NatSemiring)
 \import Data.Bool
 \import Data.List \hiding (headDef)
-\import hw07
-\import lect08
+\import hw07 \hiding (filter-sublist)
+\import lect08 \hiding (not-isInv)
 \import Order.LinearOrder
+\import Logic \hiding (<->)
+\import Meta
+\import Paths
+\import Paths.Meta
 \open LinearOrder
+\open Nat(+,*)
+\open NatSemiring (*-comm, *-assoc, ide-left)
 
 -- 1. Реализуйте функцию filter и докажите ее корректность, то есть, что выполнены следующие условия:
 --    * filter p xs является подсписком xs
 --    * Все элементы filter p xs удовлетворяют предикату p
 --    * Любой подсписок xs с тем же свойством является подсписком filter p xs
 
+\func filter {A : \Type} (p : A -> Bool) (xs : List A) : List A \elim xs
+  | nil => nil
+  | x :: xs => \case p x \with {
+    | true => x :: filter p xs
+    | false => filter p xs
+  }
+
+\func filter-sublist {A : \Type} (p : A -> Bool) (xs : List A) : Sublist (filter p xs) xs \elim xs
+  | nil => sub-nil
+  | x :: xs => cases (p x) \with {
+    | true => sub-head idp (filter-sublist p xs)
+    | false => sub-tail (filter-sublist p xs)
+  }
+
+\data All {A : \Type} (p : A -> Bool) (xs : List A) \elim xs
+  | nil => all-nil
+  | x :: xs => all-cons (p x = true) (All p xs)
+
+\func filter-all {A : \Type} (p : A -> Bool) (xs : List A) : All p (filter p xs) \elim xs
+  | nil => all-nil
+  | x :: xs => cases (p x arg addPath) \with {
+    | true, q => all-cons q (filter-all p xs)
+    | false, _ => filter-all p xs
+  }
+
+\func filter-maximal {A : \Type} (p : A -> Bool) (xs ys : List A)
+    (sub : Sublist ys xs) (a : All p ys) : Sublist ys (filter p xs) \elim xs, ys, sub, a
+  | _, nil, sub-nil, all-nil => sub-nil
+  | x :: xs, y :: ys, sub-head eq s, all-cons py a =>
+      cases (p x arg addPath) \with {
+        | true, _ => sub-head eq (filter-maximal p xs ys s a)
+        | false, r => absurd (true/=false (inv py *> rewrite eq r))
+      }
+  | _ :: xs, ys, sub-tail s, a =>
+      cases (p _) \with {
+        | true => sub-tail (filter-maximal p xs ys s a)
+        | false => filter-maximal p xs ys s a
+      }
+  \where {
+    \func true/=false (p : true = false) : Empty => \case p
+  }
+
 -- 2. Докажите, что Perm l1 l2 тогда и только тогда, когда Insertion.sort l1 = Insertion.sort l2
+
+\func perm-sym {A : \Type} {xs ys : List A} (p : Perm xs ys) : Perm ys xs \elim xs, ys, p
+  | nil, nil, perm-nil => perm-nil
+  | x :: xs, y :: ys, perm-cons eq p => perm-cons (inv eq) (perm-sym p)
+  | x :: x' :: xs, y :: y' :: ys, perm-swap e1 e2 e3 => perm-swap (inv e2) (inv e1) (inv e3)
+  | xs, ys, perm-trans p1 p2 => perm-trans (perm-sym p2) (perm-sym p1)
+
+\func perm->sort-eq {A : Dec} {xs ys : List A} (p : Perm xs ys)
+  : Insertion.sort xs = Insertion.sort ys \elim xs, ys, p
+  | nil, nil, perm-nil => idp
+  | x :: xs, y :: ys, perm-cons eq p => pmap2 Insertion.sort.insert eq (perm->sort-eq p)
+  | x :: x' :: xs, y :: y' :: ys, perm-swap idp idp idp => Insertion.sort.insert-comm x x' (Insertion.sort-sorted xs)
+  | xs, ys, perm-trans p1 p2 => perm->sort-eq p1 *> perm->sort-eq p2
+
+\func sort-eq->perm {A : Dec} {l1 l2 : List A} (eq : Insertion.sort l1 = Insertion.sort l2)
+    : Perm l1 l2 =>
+  perm-trans (transport (\lam z => Perm l1 z) eq (Insertion.sort-perm l1))
+    (perm-sym (Insertion.sort-perm l2))
+
+\func perm<->sort-eq {A : Dec} (l1 l2 : List A) : Perm l1 l2 <-> (Insertion.sort l1 = Insertion.sort l2)
+  => (perm->sort-eq, sort-eq->perm)
 
 -- 3. Докажите, что спецификация "результат является перестановкой входа и отсортирован" является полной для функции sort
 
-\func completeness {A : Dec} (sort : List A -> List A) (l : List A) (p : Perm l (sort l)) (s : Sorted (sort l))
-  : sort l = Insertion.sort l => {?}
+\func insert-head {A : Dec} (x a : A) (xs : List A) (p : x <= a)
+  : Insertion.sort.insert x (a :: xs) = x :: a :: xs
+  => rewrite (dec<=_reduce p) idp
+
+\func sorted-sort {A : Dec} {xs : List A} (s : Sorted xs) : Insertion.sort xs = xs \elim xs, s
+  | nil, sorted-nil => idp
+  | x :: nil, sorted-cons p s => idp
+  | x :: a :: xs, sorted-cons p s =>
+      pmap (Insertion.sort.insert x) (sorted-sort s) *> insert-head x a xs p
+
+\func completeness {A : Dec} (sort : List A -> List A) (l : List A)
+    (p : Perm l (sort l)) (s : Sorted (sort l))
+    : sort l = Insertion.sort l =>
+  inv (sorted-sort s) *> inv (perm->sort-eq p)
 
 -- 4. Определите факториал через хвостовую рекурсию
 --    Докажите, что он равен обычному определению факториала
+
+\func fact (n : Nat) : Nat
+  | 0 => 1
+  | suc n => suc n * fact n
+
+\func factTR (n acc : Nat) : Nat \elim n
+  | 0 => acc
+  | suc n => factTR n (suc n * acc)
+
+\func factTR-lem (n acc : Nat) : factTR n acc = acc * fact n \elim n
+  | 0 => inv (NatSemiring.ide-right {acc})
+  | suc n =>
+      factTR-lem n (suc n * acc)
+        *> pmap (`* fact n) (*-comm {suc n} {acc})
+        *> *-assoc {acc} {suc n} {fact n}
+
+\func factTR-correct (n : Nat) : factTR n 1 = fact n =>
+  factTR-lem n 1 *> ide-left
 
 -- 5. Определите функцию, которая проверяет правильность скобочной последовательности
 --    Докажите ее корректность
 
 \data Paren | Left | Right
 
-\func isBalanced (xs : List Paren) : Bool
-  => {?}
+\func isBalanced (xs : List Paren) : Bool => go xs 0
+  \where {
+    \func go (xs : List Paren) (depth : Nat) : Bool \elim xs
+      | nil => \case depth \with { | 0 => true | suc _ => false }
+      | Left :: xs => go xs (suc depth)
+      | Right :: xs => \case depth \with {
+        | 0 => false
+        | suc d => go xs d
+      }
+  }
 
 \data Balanced (xs : List Paren) \with
   | nil => nil-balanced
   | :: Left xs => cons-balanced {ys : List Paren} (Balanced ys) (xs = ys ++ Right :: nil)
   | xs => append-balanced {ys zs : List Paren} (Balanced ys) (Balanced zs) (xs = ys ++ zs)
 
+\func reps (n : Nat) : List Paren \elim n
+  | 0 => nil
+  | suc n => Right :: reps n
+
+\func reps-go (d : Nat) : isBalanced.go (reps d) d = true \elim d
+  | 0 => idp
+  | suc d => reps-go d
+
+\func go-append {ys : List Paren} (w : List Paren) (b : Balanced ys) (d : Nat)
+  : isBalanced.go (ys ++ w) d = isBalanced.go w d \elim ys, b
+  | nil, nil-balanced => idp
+  | Left :: xs, cons-balanced by eq =>
+      rewrite eq (rewrite ++-assoc (go-append (Right :: w) by (suc d)))
+  | xs, append-balanced {_} {c} ba bc eq =>
+      rewrite eq (rewrite ++-assoc (go-append (c ++ w) ba d *> go-append w bc d))
+
+\func balanced-go-true (xs : List Paren) (b : Balanced xs) (d : Nat)
+    : isBalanced.go (xs ++ reps d) d = true
+  => go-append (reps d) b d *> reps-go d
+
+\func balanced->isBalanced (xs : List Paren) (b : Balanced xs) : isBalanced xs = true =>
+  transport (\lam ys => isBalanced.go ys 0 = true) ++_nil (balanced-go-true xs b 0)
+
+\func Stack => List (\Sigma (l : List Paren) (Balanced l))
+
+\func plug (K : Stack) (cur : List Paren) : List Paren \elim K
+  | nil => cur
+  | (a, _) :: K => plug K (a ++ Left :: cur)
+
+\func plug-app (K : Stack) (c ys : List Paren) : plug K c ++ ys = plug K (c ++ ys) \elim K
+  | nil => idp
+  | (a, _) :: K => plug-app K (a ++ Left :: c) ys *> pmap (plug K) ++-assoc
+
+\func go-gen (xs : List Paren) (K : Stack) (cur : List Paren) (bc : Balanced cur)
+             (p : isBalanced.go xs (length K) = true) : Balanced (plug K cur ++ xs) \elim xs, K
+  | nil, nil => transport Balanced (inv ++_nil) bc
+  | nil, _ :: _ => \case p
+  | Left :: xs, K =>
+    transport Balanced
+        (plug-app K _ xs *> pmap (plug K) ++-assoc *> inv (plug-app K cur (Left :: xs)))
+        (go-gen xs ((cur, bc) :: K) nil nil-balanced p)
+  | Right :: xs, nil => \case p
+  | Right :: xs, (a, ba) :: K =>
+    \let bnew : Balanced (a ++ Left :: (cur ++ Right :: nil)) =>
+      append-balanced ba (cons-balanced bc idp) idp
+    \in transport Balanced
+        (plug-app K _ xs *> pmap (plug K) (++-assoc *> pmap (\lam z => a ++ Left :: z) ++-assoc)
+          *> inv (plug-app K (a ++ Left :: cur) (Right :: xs) *> pmap (plug K) ++-assoc))
+        (go-gen xs K _ bnew p)
+
+\func isBalanced->balanced (xs : List Paren) (p : isBalanced xs = true) : Balanced xs =>
+  go-gen xs nil nil nil-balanced p
+
 \func isBalanced-correct (xs : List Paren) : (isBalanced xs = true) <-> Balanced xs
-  => {?}
+  => (isBalanced->balanced xs, balanced->isBalanced xs)
