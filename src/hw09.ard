@@ -1,52 +1,264 @@
 \import Data.Maybe
+\import Function.Meta
+\import Logic
+\import Meta
+\import Paths
+\import Paths.Meta
+\import lect06 (Functor, fmap)
 \import lect07 (Decide)
 \import lect09
-
+\open Decide
 
 -- 1. Докажите, что оператор >>= ассоциативен для Monad Term
 
+\func termMap-ext {A B : \Set} {f g : A -> B} (p : \Pi (a : A) -> f a = g a) (t : Term A)
+  : termMap f t = termMap g t
+  \elim t
+  | unit => idp
+  | var a => pmap var (p a)
+  | app t1 t2 => pmap2 app (termMap-ext p t1) (termMap-ext p t2)
+  | lam t => pmap lam (termMap-ext (\lam v => mf-ext p v) t)
+  \where {
+    \func mf-ext {A B : \Set} {f g : A -> B} (p : \Pi (a : A) -> f a = g a) (v : Maybe A)
+    : fmap f v = fmap g v
+    \elim v
+    | nothing => idp
+    | just a => pmap just (p a)
+  }
+
+\func termMap-comp {A B C : \Set} (g : B -> C) (f : A -> B) (t : Term A)
+  : termMap g (termMap f t) = termMap (\lam a => g (f a)) t
+  \elim t
+  | unit => idp
+  | var a => idp
+  | app t1 t2 => pmap2 app (termMap-comp g f t1) (termMap-comp g f t2)
+  | lam t => pmap lam $
+    termMap-comp (fmap g) (fmap f) t
+    *> termMap-ext (\lam v => mf-comp g f v) t
+
+\func mf-comp {A B C : \Set} (g : B -> C) (f : A -> B) (v : Maybe A)
+  : fmap g (fmap f v) = fmap (\lam a => g (f a)) v
+  \elim v
+  | nothing => idp
+  | just a => idp
+
+\func nat-map {A B C : \Set} (f : A -> B) (m : B -> Term C) (t : Term A)
+  : termMap f t >>= m = t >>= (\lam a => m (f a))
+  \elim t
+  | unit => idp
+  | var a => idp
+  | app t1 t2 => pmap2 app (nat-map f m t1) (nat-map f m t2)
+  | lam t => pmap lam (nat-map (fmap f) (liftM m) t *> pmap (t >>=) (ext (\lam v => lem f m v)))
+  \where {
+    \func lem {A B C : \Set} (f : A -> B) (m : B -> Term C) (v : Maybe A)
+    : liftM m (fmap f v) = liftM (\lam a => m (f a)) v
+    \elim v
+    | nothing => idp
+    | just a => idp
+  }
+
+\func termMap-subst {A B C : \Set} (f : B -> C) (l : A -> Term B) (t : Term A)
+  : termMap f (t >>= l) = t >>= (\lam a => termMap f (l a))
+  \elim t
+  | unit => idp
+  | var a => idp
+  | app t1 t2 => pmap2 app (termMap-subst f l t1) (termMap-subst f l t2)
+  | lam t => pmap lam $
+    termMap-subst (fmap f) (liftM l) t
+    *> pmap (t >>=) (ext (\lam v => termMap-subst-lem f l v))
+
+\func termMap-subst-lem {A B C : \Set} (f : B -> C) (l : A -> Term B) (v : Maybe A)
+  : termMap (fmap f) (liftM l v) = liftM (\lam a => termMap f (l a)) v
+  \elim v
+  | nothing => idp
+  | just a =>
+    termMap-comp (fmap f) just (l a)
+    *> termMap-ext (\lam b => mf-just f b) (l a)
+    *> inv (termMap-comp just f (l a))
+  \where {
+    \func mf-just {B C : \Set} (f : B -> C) (b : B) : fmap f (just b) = just (f b) => idp
+  }
+
+\func liftM-comp {A B C : \Set} (k : A -> Term B) (l : B -> Term C) (v : Maybe A)
+  : liftM k v >>= liftM l = liftM (\lam a => k a >>= l) v
+  \elim v
+  | nothing => idp
+  | just a => nat-map just (liftM l) (k a) *> inv (termMap-subst just l (k a))
+
+\func subst-comp {A B C : \Set} (t : Term A) (k : A -> Term B) (l : B -> Term C)
+  : (t >>= k) >>= l = t >>= (\lam a => k a >>= l)
+  \elim t
+  | unit => idp
+  | var a => idp
+  | app t1 t2 => pmap2 app (subst-comp t1 k l) (subst-comp t2 k l)
+  | lam t => pmap lam (subst-comp t (liftM k) (liftM l) *> pmap (t >>=) (ext (\lam v => liftM-comp k l v)))
+
+
 \func Term->>=-assoc {A B C : \Set} (t : Term A) (k : A -> Term B) (l : B -> Term C)
-  : (t >>= k) >>= l = {Term C} t >>= \lam a => k a >>= l => {?}
+  : (t >>= k) >>= l = {Term C} t >>= \lam a => k a >>= l => subst-comp t k l
 
 
 -- 2. Определите отношение многошаговой редукции на Term
 
-\func Red {V : \Set} (t s : Term V) : \Type => {?}
+\data Red {V : \Set} (t s : Term V)
+  | red-refl (t = s)
+  | red-step (u : Term V) (Red1 t u) (Red u s)
 
 
 -- 3. Стратегия редукции -- это функция, которая каждому терму сопоставляет либо некоторый терм,
 --    к которому он редуцируется за 1 шаг, либо доказательство, что таких термов нет
 --    Определите любую стратегию редукции
 
-\func strategy {V : \Set} (t : Term V) : Decide (\Sigma (s : Term V) (Red1 t s)) => {?}
+\func NoRed {V : \Set} (t : Term V) => Not (\Sigma (s : Term V) (Red1 t s))
+
+\func noRed-unit {V : \Set} : NoRed {V} unit
+  => \lam p => noRed-unit' p.1 p.2
+  \where \func noRed-unit' {V : \Set} (s : Term V) (r : Red1 unit s) : Empty \elim s, r
+
+\func noRed-var {V : \Set} (v : V) : NoRed (var v)
+  => \lam p => noRed-var' v p.1 p.2
+  \where \func noRed-var' {V : \Set} (v : V) (s : Term V) (r : Red1 (var v) s) : Empty \elim s, r
+
+\func noRed-lam {V : \Set} {t : Term (Maybe V)} (n : NoRed t) : NoRed (lam t)
+  => \lam p => aux n p.1 p.2
+  \where \func aux {V : \Set} {t : Term (Maybe V)} (n : NoRed t) (s : Term V) (r : Red1 (lam t) s) : Empty \elim s, r
+    | lam s', red-lam r' => n (s', r')
+
+\func noRed-app {V : \Set} {t1 t2 : Term V} (nl : \Pi (f : Term (Maybe V)) -> Not (t1 = lam f))
+    (n1 : NoRed t1) (n2 : NoRed t2) : NoRed (app t1 t2)
+  => \lam p => aux nl n1 n2 p.1 p.2
+  \where \func aux {V : \Set} {t1 t2 : Term V} (nl : \Pi (f : Term (Maybe V)) -> Not (t1 = lam f))
+    (n1 : NoRed t1) (n2 : NoRed t2) (s : Term V) (r : Red1 (app t1 t2) s) : Empty \elim s, r
+    | s, beta f p _ => nl f p
+    | app s1 s2, red-left r' idp => n1 (s1, r')
+    | app s1 s2, red-right idp r' => n2 (s2, r')
+
+\func tryReduce {V : \Set} (t : Term V) : Decide (\Sigma (s : Term V) (Red1 t s)) \elim t
+  | unit => no noRed-unit
+  | var v => no (noRed-var v)
+  | lam t => \case tryReduce t \with {
+    | yes (t', r) => yes (lam t', red-lam r)
+    | no n => no (noRed-lam n)
+  }
+  | app t1 t2 => appCase t1 t2 (tryReduce t1) (tryReduce t2)
+  \where {
+    \func appCase {V : \Set} (t1 t2 : Term V)
+    (d1 : Decide (\Sigma (s : Term V) (Red1 t1 s)))
+    (d2 : Decide (\Sigma (s : Term V) (Red1 t2 s)))
+    : Decide (\Sigma (s : Term V) (Red1 (app t1 t2) s)) \elim t1
+    | lam f => yes (f >>= maybe t2 var, beta f idp idp)
+    | unit => appTail unit t2 (\lam f p => \case p \with {}) noRed-unit d2
+    | var v => appTail (var v) t2 (\lam f p => \case p \with {}) (noRed-var v) d2
+    | app a b => appStep (app a b) t2 (\lam f p => \case p \with {}) d1 d2
+
+    \func appStep {V : \Set} (t1 t2 : Term V) (nl : \Pi (f : Term (Maybe V)) -> Not (t1 = lam f))
+    (d1 : Decide (\Sigma (s : Term V) (Red1 t1 s)))
+    (d2 : Decide (\Sigma (s : Term V) (Red1 t2 s)))
+    : Decide (\Sigma (s : Term V) (Red1 (app t1 t2) s)) \elim d1
+    | yes (t1', r) => yes (app t1' t2, red-left r idp)
+    | no n1 => appTail t1 t2 nl n1 d2
+
+    \func appTail {V : \Set} (t1 t2 : Term V) (nl : \Pi (f : Term (Maybe V)) -> Not (t1 = lam f))
+    (n1 : NoRed t1) (d2 : Decide (\Sigma (s : Term V) (Red1 t2 s)))
+    : Decide (\Sigma (s : Term V) (Red1 (app t1 t2) s)) \elim d2
+    | yes (t2', r) => yes (app t1 t2', red-right idp r)
+    | no n2 => no (noRed-app nl n1 n2)
+  }
+
+\func strategy {V : \Set} (t : Term V) : Decide (\Sigma (s : Term V) (Red1 t s)) => tryReduce t
 
 
 -- 4. Докажите, что подтермы достижимого терма достижимы
 
 \func appAccLeft {V : \Set} {t s : Term V} (a : Acc Red1 (app t s)) : Acc Red1 t
-  => {?}
+  \elim a
+  | acc f => acc \lam t' r => appAccLeft (f (app t' s) (red-left r idp))
 
 \func appAccRight {V : \Set} {t s : Term V} (a : Acc Red1 (app t s)) : Acc Red1 s
-  => {?}
+  \elim a
+  | acc f => acc \lam s' r => appAccRight (f (app t s') (red-right idp r))
 
 \func subLamAcc {V : \Set} {t : Term (Maybe V)} (a : Acc Red1 (lam t)) : Acc Red1 t
-  => {?}
+  \elim a
+  | acc f => acc \lam t' r => subLamAcc (f (lam t') (red-lam r))
 
 
 -- 5. Докажите следующую обобщенную лемму о подстановке и выведите из нее обычную версию:
 --    если Г, x : A |- b : B и Г |- a : A, то Г |- b[a/x] : B
 
-\func substLem {U V : \Set} (ctx : U -> Type) (b : Term U) (B : Type) (h : hasType ctx b B)
-               (ctx' : V -> Type) (a : U -> Term V) (h' : \Pi (u : U) -> hasType ctx' (a u) (ctx u))
-  : hasType ctx' (b >>= a) B => {?}
+\func hasTypeMap {V W : \Set} (f : V -> W) (ctx : W -> Type) (ctx' : V -> Type)
+    (p : \Pi (v : V) -> ctx' v = ctx (f v))
+    (t : Term V) (S : Type) (h : hasType ctx' t S)
+  : hasType ctx (termMap f t) S \elim t, S, h
+  | unit, Unit, unit-type => unit-type
+  | var v, S, var-type idp => rewrite (p v) (var-type idp)
+  | app t1 t2, S, app-type T h1 h2 =>
+    app-type T (hasTypeMap f ctx ctx' p t1 (Arr T S) h1) (hasTypeMap f ctx ctx' p t2 T h2)
+  | lam t, Arr T S, lam-type h =>
+    lam-type (hasTypeMap (fmap f) (maybe T ctx) (maybe T ctx') (liftP f T p) t S h)
+  \where {
+    \func liftP {V W : \Set} {ctx : W -> Type} {ctx' : V -> Type} (f : V -> W) (T : Type)
+    (p : \Pi (v : V) -> ctx' v = ctx (f v)) (v : Maybe V)
+    : maybe T ctx' v = maybe T ctx (fmap f v) \elim v
+    | nothing => idp
+    | just v => p v
+  }
 
-\func substLem1 => {?}
+\func weaken {V : \Set} (T : Type) (ctx : V -> Type) (t : Term V) (S : Type) (h : hasType ctx t S)
+  : hasType (maybe T ctx) (termMap just t) S
+  => hasTypeMap just (maybe T ctx) ctx (\lam _ => idp) t S h
+
+\func substLem {U V : \Set} (ctx : U -> Type) (b : Term U) (B : Type) (h : hasType ctx b B)
+    (ctx' : V -> Type) (a : U -> Term V) (h' : \Pi (u : U) -> hasType ctx' (a u) (ctx u))
+  : hasType ctx' (b >>= a) B \elim b, B, h
+  | unit, Unit, unit-type => unit-type
+  | var u, T, var-type idp => h' u
+  | app b1 b2, S, app-type T h1 h2 =>
+    app-type T (substLem ctx b1 (Arr T S) h1 ctx' a h') (substLem ctx b2 T h2 ctx' a h')
+  | lam b, Arr T S, lam-type h =>
+    lam-type (substLem (maybe T ctx) b S h (maybe T ctx') (liftM a) (liftLem T a h'))
+  \where {
+    \func liftLem {U V : \Set} {ctx : U -> Type} {ctx' : V -> Type} (T : Type) (a : U -> Term V)
+    (h' : \Pi (u : U) -> hasType ctx' (a u) (ctx u)) (v : Maybe U)
+    : hasType (maybe T ctx') (liftM a v) (maybe T ctx v) \elim v
+    | nothing => var-type idp
+    | just u => weaken T ctx' (a u) (ctx u) (h' u)
+  }
+
+\func substLem1 {V : \Set} (ctx : V -> Type) (A : Type) (b : Term (Maybe V)) (B : Type)
+    (h : hasType (maybe A ctx) b B) (a : Term V) (ha : hasType ctx a A)
+  : hasType ctx (b >>= maybe a var) B
+  => substLem (maybe A ctx) b B h ctx (maybe a var) (aux ctx A a ha)
+  \where {
+    \func aux {V : \Set} (ctx : V -> Type) (A : Type) (a : Term V) (ha : hasType ctx a A) (w : Maybe V)
+    : hasType ctx (maybe a var w) (maybe A ctx w) \elim w
+    | nothing => ha
+    | just v => var-type idp
+  }
 
 
 -- 6. Докажите, что если Г |- a : A и Red a a', то Г |- a' : A
 
+\func redLem1 {V : \Set} {ctx : V -> Type} {a a' : Term V} (r : Red1 a a') {A : Type} (h : hasType ctx a A)
+  : hasType ctx a' A \elim a, a', r, A, h
+  | app t1 t2, s, beta f idp p, S, app-type T h1 h2 => rewrite p (betaLem ctx f t2 T S h1 h2)
+  | app t1 t2, app s1 s2, red-left r' idp, S, app-type T h1 h2 =>
+    app-type T (redLem1 r' h1) h2
+  | app t1 t2, app s1 s2, red-right idp r', S, app-type T h1 h2 =>
+    app-type T h1 (redLem1 r' h2)
+  | lam t, lam s, red-lam r', Arr T S, lam-type h => lam-type (redLem1 r' h)
+  \where {
+    \func betaLem {V : \Set} (ctx : V -> Type) (f : Term (Maybe V)) (t2 : Term V) (T S : Type)
+    (h1 : hasType ctx (lam f) (Arr T S)) (h2 : hasType ctx t2 T)
+    : hasType ctx (f >>= maybe t2 var) S \elim h1
+    | lam-type h => substLem1 ctx T f S h t2 h2
+  }
+
 \func redLem {V : \Set} {ctx : V -> Type} {a a' : Term V} (r : Red a a') {A : Type} (h : hasType ctx a A)
-  : hasType ctx a' A => {?}
+  : hasType ctx a' A
+  \elim r
+  | red-refl idp => h
+  | red-step u r' rs => redLem rs (redLem1 r' h)
 
 
 -- Optional
@@ -56,12 +268,147 @@
   | app t1 t2, app s1 s2 => headApp (HeadRed a t1 s1) (t2 = s2)
   | app t a', s => headBeta {f : Term (Maybe V)} (a = a') (lam f = t) (f >>= maybe a var = s)
 
+\func substBeta {U V : \Set} (f : Term (Maybe U)) (t2 : Term U) (k : U -> Term V)
+  : (f >>= liftM k) >>= maybe (t2 >>= k) var = (f >>= maybe t2 var) >>= k
+  => substEnv k (t2 >>= k) f *> inv (subst-comp f (maybe t2 var) k *> pmap (f >>=) (ext (\lam v => substBeta-aux k t2 v)))
+  \where \func substBeta-aux {U V : \Set} (k : U -> Term V) (t2 : Term U) (v : Maybe U)
+    : maybe t2 var v >>= k = maybe (t2 >>= k) k v \elim v
+    | nothing => idp
+    | just u => idp
+
+\func redSubst {V W : \Set} {t s : Term V} (r : Red1 t s) (k : V -> Term W) : Red1 (t >>= k) (s >>= k) \elim t, s, r
+  | app t1 t2, s, beta f idp p => rewrite p (beta (f >>= liftM k) idp (inv (substBeta f t2 k)))
+  | app t1 t2, app s1 s2, red-left r' idp => red-left (redSubst r' k) idp
+  | app t1 t2, app s1 s2, red-right idp r' => red-right idp (redSubst r' k)
+  | lam t, lam s, red-lam r' => red-lam (redSubst r' (liftM k))
+
+\func redStep1 {V : \Set} {a b : Term V} (r : Red1 a b) : Red a b => red-step b r (red-refl idp)
+
+\func redTrans {V : \Set} {a b c : Term V} (r : Red a b) (s : Red b c) : Red a c \elim r
+  | red-refl idp => s
+  | red-step u r1 r2 => red-step u r1 (redTrans r2 s)
+
+\func redAppLeft {V : \Set} {a b : Term V} (c : Term V) (r : Red a b) : Red (app a c) (app b c) \elim r
+  | red-refl idp => red-refl idp
+  | red-step u r1 r2 => red-step (app u c) (red-left r1 idp) (redAppLeft c r2)
+
+\func redAppRight {V : \Set} (c : Term V) {a b : Term V} (r : Red a b) : Red (app c a) (app c b) \elim r
+  | red-refl idp => red-refl idp
+  | red-step u r1 r2 => red-step (app c u) (red-right idp r1) (redAppRight c r2)
+
+\func redLam {V : \Set} {a b : Term (Maybe V)} (r : Red a b) : Red (lam a) (lam b) \elim r
+  | red-refl idp => red-refl idp
+  | red-step u r1 r2 => red-step (lam u) (red-lam r1) (redLam r2)
+
+\func termMap-var {V W : \Set} (f : V -> W) (t : Term V) : termMap f t = t >>= (\lam a => var (f a))
+  => inv (return-right (termMap f t)) *> nat-map f var t
+
+\func redMap {V W : \Set} (f : V -> W) {t s : Term V} (r : Red1 t s) : Red1 (termMap f t) (termMap f s)
+  => rewrite (termMap-var f t) (rewrite (termMap-var f s) (redSubst r (\lam a => var (f a))))
+
+\func redMap* {V W : \Set} (f : V -> W) {t s : Term V} (r : Red t s) : Red (termMap f t) (termMap f s) \elim r
+  | red-refl idp => red-refl idp
+  | red-step u r1 r2 => red-step (termMap f u) (redMap f r1) (redMap* f r2)
+
+\func redSubstArg {U V : \Set} (t : Term U) {k k' : U -> Term V} (p : \Pi (u : U) -> Red (k u) (k' u)) : Red (t >>= k) (t >>= k') \elim t
+  | unit => red-refl idp
+  | var u => p u
+  | app t1 t2 => redTrans (redAppLeft (t2 >>= k) (redSubstArg t1 p)) (redAppRight (t1 >>= k') (redSubstArg t2 p))
+  | lam t => redLam (redSubstArg t (redSubstArg-lift p))
+  \where \func redSubstArg-lift {U V : \Set} {k k' : U -> Term V} (p : \Pi (u : U) -> Red (k u) (k' u)) (v : Maybe U)
+    : Red (liftM k v) (liftM k' v) \elim v
+    | nothing => red-refl idp
+    | just u => redMap* just (p u)
+
+\func redArg {V : \Set} (f : Term (Maybe V)) {a a' : Term V} (r : Red1 a a') : Red (f >>= maybe a var) (f >>= maybe a' var)
+  => redSubstArg f (redArg-aux r)
+  \where \func redArg-aux {V : \Set} {a a' : Term V} (r : Red1 a a') (v : Maybe V) : Red (maybe a var v) (maybe a' var v) \elim v
+    | nothing => redStep1 r
+    | just u => red-refl idp
+
+\func accStep {V : \Set} {t s : Term V} (a : Acc Red1 t) (r : Red1 t s) : Acc Red1 s \elim a
+  | acc f => f s r
+
+\func accRed {V : \Set} {t s : Term V} (a : Acc Red1 t) (r : Red t s) : Acc Red1 s \elim r
+  | red-refl idp => a
+  | red-step u r1 r2 => accRed (accStep a r1) r2
+
+\func lamInj {V : \Set} {f g : Term (Maybe V)} (p : lam f = lam g) : f = g => pmap (unLam f) p
+  \where \func unLam {V : \Set} (d : Term (Maybe V)) (t : Term V) : Term (Maybe V) \elim t
+    | lam f => f
+    | unit => d
+    | var _ => d
+    | app _ _ => d
+
+\func headNotLam {V : \Set} {a : Term V} {f : Term (Maybe V)} {s : Term V} (r : HeadRed a (lam f) s) : Empty \elim s, r
+
+\data Comm {V : \Set} (a t s : Term V)
+  | cSame (t = s)
+  | cStep (s' : Term V) (Red1 s s') (HeadRed a t s')
+  | cArg (a' s' : Term V) (Red1 a a') (Red s s') (HeadRed a' t s')
+
+\func commLeft {V : \Set} {a t1 s1 : Term V} (t2 : Term V) (c : Comm a t1 s1) : Comm a (app t1 t2) (app s1 t2) \elim c
+  | cSame p => cSame (pmap (\lam x => app x t2) p)
+  | cStep s' q hr => cStep (app s' t2) (red-left q idp) (headApp hr idp)
+  | cArg a' s' qa qs hr => cArg a' (app s' t2) qa (redAppLeft t2 qs) (headApp hr idp)
+
+\func commB {V : \Set} {a t1 t2 s : Term V} {f : Term (Maybe V)} (p1 : a = t2) (p2 : lam f = t1) (p3 : f >>= maybe a var = s)
+  {t' : Term V} (r1 : Red1 (app t1 t2) t') : Comm a t' s \elim p1, p2, p3, t', r1
+  | idp, idp, idp, t', beta f' p q => cSame (q *> pmap (\lam x => x >>= maybe a var) (inv (lamInj p)))
+  | idp, idp, idp, app unit t2', red-left () _
+  | idp, idp, idp, app (var v) t2', red-left () _
+  | idp, idp, idp, app (app u1 u2) t2', red-left () _
+  | idp, idp, idp, app (lam g) t2', red-left (red-lam r') idp => cStep (g >>= maybe a var) (redSubst r' (maybe a var)) (headBeta idp idp idp)
+  | idp, idp, idp, app t1' t2', red-right idp r' => cArg t2' (f >>= maybe t2' var) r' (redArg f r') (headBeta idp idp idp)
+
+\func comm {V : \Set} {a t s t' : Term V} (r : HeadRed a t s) (r1 : Red1 t t') : Comm a t' s \elim t, s, t', r, r1
+  | app t1 t2, app s1 s2, t', headApp r2 idp, beta f p q => absurd (headNotLam (transport (\lam x => HeadRed a x s1) p r2))
+  | app t1 t2, app s1 s2, app t1' t2', headApp r2 idp, red-left r' idp => commLeft t2 (comm r2 r')
+  | app t1 t2, app s1 s2, app t1' t2', headApp r2 idp, red-right idp r' => cStep (app s1 t2') (red-right idp r') (headApp r2 idp)
+  | app t1 t2, app s1 s2, t', headBeta p1 p2 p3, r1 => commB p1 p2 p3 r1
+  | app t1 t2, unit, t', headBeta p1 p2 p3, r1 => commB p1 p2 p3 r1
+  | app t1 t2, var v, t', headBeta p1 p2 p3, r1 => commB p1 p2 p3 r1
+  | app t1 t2, lam s0, t', headBeta p1 p2 p3, r1 => commB p1 p2 p3 r1
+
+\func headAcc {V : \Set} {a t s : Term V} (r : HeadRed a t s) (ga : Acc Red1 a) (gs : Acc Red1 s) : Acc Red1 t \elim ga, gs
+  | acc fa, acc fs => acc \lam t' r1 => \case comm r r1 \with {
+    | cSame p => rewrite p (acc fs)
+    | cStep s' q hr => headAcc hr (acc fa) (fs s' q)
+    | cArg a' s' qa qs hr => headAcc hr (fa a' qa) (accRed (acc fs) qs)
+  }
+
 \func redInterp {V : \Set} {a t s : Term V} {T : Type} (r : HeadRed a t s)
-                (acc : Acc Red1 a) (q : Interp T s) : Interp T t => {?}
+  (acc : Acc Red1 a) (q : Interp T s) : Interp T t \elim T
+  | Unit => headAcc r acc q
+  | Arr T1 T2 => \lam u i => redInterp {V} {a} {app t u} {app s u} {T2} (headApp r idp) acc (q u i)
 
 -- 8. Докажите typeableInterp из лекции
+
+\func substEnv {U V : \Set} (env : U -> Term V) (s : Term V) (t : Term (Maybe U))
+  : (t >>= liftM env) >>= maybe s var = t >>= maybe s env
+  => subst-comp t (liftM env) (maybe s var) *> pmap (t >>=) (ext (\lam v => aux env s v))
+  \where {
+    \func aux {U V : \Set} (env : U -> Term V) (s : Term V) (v : Maybe U)
+      : liftM env v >>= maybe s var = maybe s env v \elim v
+      | nothing => idp
+      | just u => nat-map just (maybe s var) (env u) *> return-right (env u)
+  }
 
 \func typeableInterp {U V : \Set} (ctx : U -> Type) (env : U -> Term V)
                      (C : \Pi (u : U) -> Interp (ctx u) (env u)) {t : Term U} {T : Type}
                      (p : hasType ctx t T)
-  : Interp T (t >>= env) => {?}
+  : Interp T (t >>= env) \elim t, T, p
+  | unit, Unit, unit-type => neutralInterp Unit unit-neutral
+  | var u, T, var-type idp => C u
+  | app t1 t2, S, app-type T h1 h2 =>
+    typeableInterp ctx env C h1 (t2 >>= env) (typeableInterp ctx env C h2)
+  | lam t, Arr T S, lam-type h => \lam s i =>
+    redInterp {V} {s} {app (lam (t >>= liftM env)) s} {_} {S} (headBeta idp idp idp) (interpAcc T s i)
+      (rewrite (substEnv env s t) (typeableInterp (maybe T ctx) (maybe s env) (envLem ctx env C T s i) h))
+  \where {
+    \func envLem {U V : \Set} (ctx : U -> Type) (env : U -> Term V)
+                 (C : \Pi (u : U) -> Interp (ctx u) (env u)) (T : Type) (s : Term V) (i : Interp T s)
+                 (v : Maybe U) : Interp (maybe T ctx v) (maybe s env v) \elim v
+      | nothing => i
+      | just u => C u
+  }
