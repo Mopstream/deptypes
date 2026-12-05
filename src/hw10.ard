@@ -3,31 +3,42 @@
 \import Data.Or
 \import Function
 \import Logic
-\import lect07 (Decide)
+\import lect07 (Decide, yes, no)
 \import lect10
+\import Paths \hiding (*>-assoc)
+\import Paths.Meta
+\import Meta
+\import lect05 (funExt, unext, sigmaExt')
 
 
 -- 1. Пусть f : A -> B и g : B -> C ─ некоторые функции
 --    Докажите, что если f и g инъективны, то g o f также инъективна
 --    Докажите, что если g o f инъективна, то f также инъективна
 
-\func o-inj {A B C : \Type} (f : A -> B) (g : B -> C) (p : isInj f) (q : isInj g) : isInj (g o f) => {?}
+\func o-inj {A B C : \Type} (f : A -> B) (g : B -> C) (p : isInj f) (q : isInj g) : isInj (g o f) =>
+  \lam {x} {y} r => p (q r)
 
-\func o-inj' {A B C : \Type} (f : A -> B) (g : B -> C) (p : isInj (g o f)) : isInj f => {?}
+\func o-inj' {A B C : \Type} (f : A -> B) (g : B -> C) (p : isInj (g o f)) : isInj f =>
+  \lam {x} {y} r => p (pmap g r)
 
 
 -- 2. Определите предикат "делится на 3 или на 5" так, чтобы он возвращал утверждения
 --    Докажите, что MultipleOf3Or5 вкладывается в Nat
 
-\func isMultipleOf3Or5 (n : Nat) : \Type => {?}
+\func isZero (n : Nat) : Bool
+  | 0 => true
+  | suc _ => false
 
-\func isMultipleOf3Or5-isProp (n : Nat) : isProp (isMultipleOf3Or5 n) => {?}
+\func isMultipleOf3Or5 (n : Nat) : \Type => So (isZero (mod3 n) or isZero (mod5 n))
+
+\func isMultipleOf3Or5-isProp (n : Nat) : isProp (isMultipleOf3Or5 n) =>
+  \lam x y => So-eq x y
 
 \func MultipleOf3Or5 => \Sigma (n : Nat) (isMultipleOf3Or5 n)
 
-\func Mul-inc (m : MultipleOf3Or5) => m.1
+\func Mul-inc (m : MultipleOf3Or5) : Nat => m.1
 
-\func Mul-inc-isInj : isInj Mul-inc => {?}
+\func Mul-inc-isInj : isInj Mul-inc => \lam {x} {y} p => sigmaExt' p (So-eq _ _)
 
 
 -- 3. Мы будем говорить, что тип A тривиален, если существует такой элемент в A, что любой другой элемент в A равен ему
@@ -37,12 +48,21 @@
 
 \func \infix 1 <-> (A B : \Type) => \Sigma (A -> B) (B -> A)
 
-\func isTriv-lem (A : \Type) : isTriv A <-> (\Sigma (isProp A) A) => {?}
+\func isTriv-lem (A : \Type) : isTriv A <-> (\Sigma (isProp A) A) =>
+  (\lam t => (\lam a a' => inv (t.2 a) *> t.2 a' , t.1),
+   \lam s => (s.2, \lam a' => s.1 s.2 a'))
 
 
 -- 4. Докажите, что Or не является утверждением в общем случае
 
-\func Or-isProp (p : \Pi {A B : \Type} (pA : isProp A) (pB : isProp B) -> isProp (Or A B)) : Empty => {?}
+\func Or-isProp (p : \Pi {A B : \Type} (pA : isProp A) (pB : isProp B) -> isProp (Or A B)) : Empty =>
+  \let q => p {\Sigma} {\Sigma} (\lam _ _ => idp) (\lam _ _ => idp) (inl ()) (inr ())
+  \in transport (\lam (x : Or (\Sigma) (\Sigma)) => Code x) q ()
+  \where {
+    \func Code (x : Or (\Sigma) (\Sigma)) : \Type
+      | inl _ => \Sigma
+      | inr _ => Empty
+  }
 
 
 -- 5. Докажите, что LessOrEq является предикатом
@@ -51,7 +71,13 @@
   | 0, m => z<=n
   | suc n, suc m => s<=s (LessOrEq n m)
 
-\func LessOrEq-isProp {n m : Nat} : isProp (LessOrEq n m) => {?}
+\func LessOrEq-isProp {n m : Nat} : isProp (LessOrEq n m) =>
+  \lam p1 p2 => aux n m p1 p2
+  \where {
+    \func aux (n m : Nat) (p1 p2 : LessOrEq n m) : p1 = p2 \elim n, m, p1, p2
+      | 0, m, z<=n, z<=n => idp
+      | suc n, suc m, s<=s p1, s<=s p2 => pmap s<=s (aux n m p1 p2)
+  }
 
 
 -- 6. Докажте, что ReflClosure LessOrEq не является предикатом, а ReflClosure (\lam x y => So (x < y)) является
@@ -65,34 +91,139 @@
   | refl (x = y)
   | inc (R x y)
 
-\func ReflClosure_<-isProp (n m : Nat) : isProp (ReflClosure (\lam x y => So (x < y)) n m) => {?}
+\func ReflClosure_<-isProp (n m : Nat) : isProp (ReflClosure (\lam x y => So (x < y)) n m) =>
+  \lam p1 p2 => \case \elim p1, \elim p2 \with {
+    | refl a, refl a1 => pmap refl (Nat-isSet n m a a1)
+    | refl a, inc b => \case <-irrefl n (transport (\lam k => So (n < k)) (inv a) b) \with {}
+    | inc b, refl a => \case <-irrefl n (transport (\lam k => So (n < k)) (inv a) b) \with {}
+    | inc b, inc b1 => pmap inc (So-eq b b1)
+  }
+  \where {
+    \func <-irrefl (n : Nat) (b : So (n < n)) : Empty \elim n
+      | 0 => \case b \with {}
+      | suc n => <-irrefl n b
 
-\func ReflClosure_<=-isNotProp (p : \Pi (n m : Nat) -> isProp (ReflClosure LessOrEq n m)) : Empty => {?}
+    \func Nat-isSet : isSet Nat => Dec-isSet NatDec
+
+    \func ZeroT (n : Nat) : \Type
+      | 0 => \Sigma
+      | suc _ => Empty
+
+    \func pred' (n : Nat) : Nat
+      | 0 => 0
+      | suc n => n
+
+    \func NatDec (x y : Nat) : Decide (x = y) \elim x, y
+      | 0, 0 => yes idp
+      | 0, suc y => no (\lam p => transport ZeroT p ())
+      | suc x, 0 => no (\lam p => transport ZeroT (inv p) ())
+      | suc x, suc y => \case NatDec x y \with {
+        | yes e => yes (pmap suc e)
+        | no k => no (\lam p => k (pmap pred' p))
+      }
+  }
+
+\func ReflClosure_<=-isNotProp (p : \Pi (n m : Nat) -> isProp (ReflClosure LessOrEq n m)) : Empty =>
+  transport Code (p 0 0 (refl idp) (inc z<=n)) ()
+  \where {
+    \func Code (r : ReflClosure LessOrEq 0 0) : \Type
+      | refl _ => \Sigma
+      | inc _ => Empty
+  }
 
 
 -- 7. Докажите, что если тип A вкладывается в тип B и B является утверждением, то и A является утверждением
 
-\func sub-isProp {A B : \Type} (f : A -> B) (p : isInj f) (q : isProp B) : isProp A => {?}
+\func sub-isProp {A B : \Type} (f : A -> B) (p : isInj f) (q : isProp B) : isProp A =>
+  \lam x y => p (q (f x) (f y))
 
 
 -- 8. Докажите, что тип с разрешимым равенством является множеством
 
-\func Dec-isSet {A : \Type} (dec : \Pi (x y : A) -> Decide (x = y)) : isSet A => {?}
+\func Dec-isSet {A : \Type} (dec : \Pi (x y : A) -> Decide (x = y)) : isSet A =>
+  \lam x y p q => loc dec p *> pmap (\lam r => inv (f dec x x idp) *> r) (g-const (dec x y) p q) *> inv (loc dec q)
+  \where {
+    \func g {A : \Type} {x y : A} (d : Decide (x = y)) (p : x = y) : x = y \elim d
+      | yes q => q
+      | no n => \case n p \with {}
+
+    \func g-const {A : \Type} {x y : A} (d : Decide (x = y)) (p q : x = y) : g d p = g d q \elim d
+      | yes _ => idp
+      | no n => \case n p \with {}
+
+    \func f {A : \Type} (dec : \Pi (x y : A) -> Decide (x = y)) (x y : A) (p : x = y) : x = y =>
+      g (dec x y) p
+
+    \func loc {A : \Type} (dec : \Pi (x y : A) -> Decide (x = y)) {x y : A} (p : x = y)
+      : p = inv (f dec x x idp) *> f dec x y p =>
+      \case \elim y, \elim p \with {
+        | _, idp => inv (inv-left _)
+      }
+  }
 
 
 -- 9. Если A и B являются множествами, то A `Or` B тоже является множеством
 
-\func or-isSet {A B : \Type} (p : isSet A) (q : isSet B) : isSet (A `Or` B) => {?}
+\func or-isSet {A B : \Type} (p : isSet A) (q : isSet B) : isSet (A `Or` B) =>
+  setLem (Code {A} {B}) (Code-isProp p q) Code-refl (\lam {x} {y} c => decode x y c)
+  \where {
+    \func Code {A B : \Type} (x y : Or A B) : \Type \elim x, y
+      | inl a, inl a' => a = a'
+      | inr b, inr b' => b = b'
+      | inl _, inr _ => Empty
+      | inr _, inl _ => Empty
+
+    \func Code-isProp {A B : \Type} (p : isSet A) (q : isSet B) (x y : Or A B) : isProp (Code x y) \elim x, y
+      | inl a, inl a' => p a a'
+      | inr b, inr b' => q b b'
+      | inl _, inr _ => \lam e _ => \case e \with {}
+      | inr _, inl _ => \lam e _ => \case e \with {}
+
+    \func Code-refl {A B : \Type} (x : Or A B) : Code x x \elim x
+      | inl a => idp
+      | inr b => idp
+
+    \func decode {A B : \Type} (x y : Or A B) (c : Code x y) : x = y \elim x, y, c
+      | inl a, inl a', c => pmap inl c
+      | inr b, inr b', c => pmap inr c
+      | inl _, inr _, ()
+      | inr _, inl _, ()
+  }
 
 
 -- 10. Если B x является множеством, то \Pi (x : A) -> B x тоже является множеством
 
-\func pi-isSet {A : \Type} (B : A -> \Type) (p : \Pi (x : A) -> isSet (B x)) : isSet (\Pi (x : A) -> B x) => {?}
+\func pi-isSet {A : \Type} (B : A -> \Type) (p : \Pi (x : A) -> isSet (B x)) : isSet (\Pi (x : A) -> B x) =>
+  \lam f g e e' => pmap (funExt {A} {B} {f} {g}) (funExt (\lam a => p a (f a) (g a) (unext e a) (unext e' a)))
 
 
 -- 11. Докажите, что если A является множеством, то List A также им является
 
-\func List-isSet {A : \Type} (pA : isSet A) : isSet (List A) => {?}
+\func List-isSet {A : \Type} (pA : isSet A) : isSet (List A) =>
+  setLem (Code {A}) (Code-isProp pA) Code-refl (\lam {xs} {ys} c => decode xs ys c)
+  \where {
+    \func Code {A : \Type} (xs ys : List A) : \Type \elim xs, ys
+      | nil, nil => \Sigma
+      | a :: xs, b :: ys => \Sigma (a = b) (Code xs ys)
+      | nil, _ :: _ => Empty
+      | _ :: _, nil => Empty
+
+    \func Code-isProp {A : \Type} (pA : isSet A) (xs ys : List A) : isProp (Code xs ys) \elim xs, ys
+      | nil, nil => \lam _ _ => idp
+      | a :: xs, b :: ys => \lam s t => path (\lam i => (pA a b s.1 t.1 @ i, Code-isProp pA xs ys s.2 t.2 @ i))
+      | nil, _ :: _ => \lam e _ => \case e \with {}
+      | _ :: _, nil => \lam e _ => \case e \with {}
+
+    \func Code-refl {A : \Type} (xs : List A) : Code xs xs \elim xs
+      | nil => ()
+      | a :: xs => (idp, Code-refl xs)
+
+    \func decode {A : \Type} (xs ys : List A) (c : Code xs ys) : xs = ys \elim xs, ys, c
+      | nil, nil, _ => idp
+      | a :: xs, b :: ys, (p, c) => path (\lam i => p @ i :: decode xs ys c @ i)
+      | nil, _ :: _, ()
+      | _ :: _, nil, ()
+  }
 
 
 -- Optional:
@@ -102,4 +233,8 @@
 --     то f = g эквивалентно \Pi (x : A) -> f x = g x
 
 \func levelPi {A : \Type} (B : A -> \Type) (n : Nat) (p : \Pi (x : A) -> B x `hasLevel` n)
-  : (\Pi (x : A) -> B x) `hasLevel` n => {?}
+  : (\Pi (x : A) -> B x) `hasLevel` n \elim n
+  | 0 => pi-isSet B p
+  | suc n => \lam f g => transport (\lam P => P `hasLevel` n)
+      (path (iso funExt unext (\lam _ => idp) (\lam _ => idp)))
+      (levelPi (\lam x => f x = g x) n (\lam x => p x (f x) (g x)))
