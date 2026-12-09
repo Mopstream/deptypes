@@ -1,17 +1,25 @@
 \import Data.Bool
+\import Equiv
+\import Equiv.Univalence
 \import Function
-\import Logic (<->)
-\import lect11
+\import Logic
+\import Logic.Unique
+\import Paths
+\import lect05 (funExt, sigmaExt')
+\import lect10 (retract-isProp)
+\import lect11 \hiding (propExt, isProp, isSet, transport)
 
 
 -- 1. Докажите, что если A : \Prop, то Trunc A эквивалентен A
 
-\func trunc-prop {A : \Prop} : Trunc A <-> A => {?}
+\func trunc-prop {A : \Prop} : Trunc A <-> A => (Trunc-elim (\lam a => a), trunc)
 
 
 -- 2. Докажите следующий закон де Моргана
 
-\func deMorgan (A B C : \Prop) : (\Sigma A (B `Or` C)) <-> ((\Sigma A B) `Or` (\Sigma A C)) => {?}
+\func deMorgan (A B C : \Prop) : (\Sigma A (B `Or` C)) <-> ((\Sigma A B) `Or` (\Sigma A C)) =>
+  (\lam p => Or-rec (\lam b => inl (p.1, b)) (\lam c => inr (p.1, c)) p.2,
+   \lam o => Or-rec (\lam ab => (ab.1, inl ab.2)) (\lam ac => (ac.1, inr ac.2)) o)
 
 
 -- 3. Определите элиминатор для Or через Or-rec, не используя паттерн матчинг на Or
@@ -20,15 +28,48 @@
               (f : \Pi (x : A) -> C (inl x))
               (g : \Pi (y : B) -> C (inr y))
               (p : A `Or` B)
-  : C p => {?}
+  : C p =>
+  Or-rec (\lam x => transport C (prop-isProp (inl x) p) (f x))
+         (\lam y => transport C (prop-isProp (inr y) p) (g y))
+         p
 
 
 -- 4. Докажите, что тип утверждений является множеством
 
-\func prop-isSet : isSet \Prop => {?}
+\func equiv-isProp {P Q : \Prop} : isProp (Equiv {P} {Q}) =>
+  \lam e e' => Equiv.equals (prop-isProp e.f e'.f)
+
+\func prop-isSet : isSet \Prop =>
+  \lam P Q => retract-isProp (equiv-isProp {P} {Q})
+    (univalence {P} {Q}).f (univalence {P} {Q}).ret (univalence {P} {Q}).ret_f
 
 
 -- 5. Докажите, что функции Prop1-to-Prop2 и Prop2-to-Prop1 взаимно обратны и, как следствие, что Prop1 = Prop2
+
+\lemma inc-inv {A : \Type} {p : isProp A} (d : Prop2-to-Prop1' A p) : A \level p \elim d
+  | inc a => a
+
+\lemma prop121 (P : \Prop) : Prop2-to-Prop1 (Prop1-to-Prop2 P) = P =>
+  propExt (\lam d => inc-inv d) (\lam a => inc a)
+
+\func incQ {A : \Type} (p : isProp A) : QEquiv {A} {Prop2-to-Prop1' A p} \cowith
+  | f a => inc a
+  | ret d => inc-inv d
+  | ret_f a => p _ _
+  | f_sec d => prop-isProp (inc (inc-inv d)) d
+
+\func prop212 (P : Prop2) : Prop1-to-Prop2 (Prop2-to-Prop1 P) = P =>
+  sigmaExt' (inv (QEquiv-to-= (incQ P.2))) (Logic.Unique.isProp.levelProp P.1 _ P.2)
+
+\func Prop1=Prop2 : Prop1 = Prop2 =>
+  QEquiv-to-= q
+  \where {
+    \func q : QEquiv {Prop1} {Prop2} \cowith
+      | f => Prop1-to-Prop2
+      | ret => Prop2-to-Prop1
+      | ret_f P => prop121 P
+      | f_sec P => prop212 P
+  }
 
 
 -- Можно сделать только одно из упражнений 6a, 6b на выбор
@@ -39,7 +80,8 @@
 
 \func isCogenerator (C : \Type) => \Pi {A B : \Set} (f g : A -> B) (p : \Pi (h : B -> C) -> h o f = h o g) -> f = g
 
-\func PropIsCogenerator : isCogenerator \Prop => {?}
+\func PropIsCogenerator : isCogenerator \Prop =>
+  \lam {A} {B} f g p => path (\lam i a => transport id (pmap (\lam k => k a) (p (\lam b => f a = b))) idp @ i)
 
 -- 6b. Тип X называется инъективным, если для любой функции f : A -> X и любой инъекции i : A -> B
 --     существует функция l : B -> X такая, что l o i = f
@@ -50,13 +92,77 @@
 \func isInjective (X : \Type) =>
   \Pi {A B : \Type} (f : A -> X) (i : A -> B) (p : isInj i) -> \Sigma (l : B -> X) (l o i = f)
 
-\func Prop-isInjective : isInjective \Prop => {?}
+\func preimage {A B : \Type} (f : A -> \Prop) (i : A -> B) (b : B) : \Prop =>
+  exists (\Sigma (a : A) (i a = b)) (\lam s => f s.1)
+
+\func preimage-fwd {A B : \Type} (f : A -> \Prop) (i : A -> B) (inj : isInj i) (a : A)
+  : preimage f i (i a) -> f a =>
+  Trunc-elim
+    (\lam (s : \Sigma (s' : \Sigma (a' : A) (i a' = i a)) (f s'.1)) =>
+       transport (\lam z => f z) (inj s.1.1 a s.1.2) s.2)
+
+\func preimage-bwd {A B : \Type} (f : A -> \Prop) (i : A -> B) (a : A)
+  : f a -> preimage f i (i a) =>
+  \lam fa => trunc ((a, idp), fa)
+
+\func Prop-isInjective : isInjective \Prop =>
+  \lam {A} {B} f i inj =>
+    (preimage f i, funExt (\lam a => propExt (preimage-fwd f i inj a) (preimage-bwd f i a)))
 
 
 -- Можно сделать только одно из упражнений 7a, 7b на выбор
 
 -- 7a. Докажите, что (Bool = Bool) = Bool
 
-\func BoolAut : (Bool = Bool) = Bool => {?}
+\func notTrue (b : Bool) (p : Not (b = true)) : b = false \elim b
+  | true => \case p idp
+  | false => idp
+
+\func notFalse (b : Bool) (p : Not (b = false)) : b = true \elim b
+  | true => idp
+  | false => \case p idp
+
+\func lemTrue (e : Equiv {Bool} {Bool}) (p : e.f true = true) (b : Bool) : e.f b = b \elim b
+  | true => p
+  | false => notTrue (e.f false) (\lam q => true/=false (inv (e.isInj {false} {true} (q *> inv p))))
+
+\func lemFalse (e : Equiv {Bool} {Bool}) (p : e.f true = false) (b : Bool) : not b = e.f b \elim b
+  | true => inv p
+  | false => inv (notFalse (e.f false) (\lam q => true/=false (inv (e.isInj {false} {true} (q *> inv p)))))
+
+\func idEquivE : Equiv {Bool} {Bool} => \new Equiv (\lam x => x) (\lam x => x) (\lam _ => idp) (\lam x => x) (\lam _ => idp)
+
+\func notEquivE : Equiv {Bool} {Bool} => \new Equiv not not not-not not not-not
+
+\func boolEquiv (b : Bool) : Equiv {Bool} {Bool}
+  | true => idEquivE
+  | false => notEquivE
+
+\func boolEquiv-f_sec (b : Bool) : (boolEquiv b).f true = b \elim b
+  | true => idp
+  | false => idp
+
+\func sameFun (e : Equiv {Bool} {Bool}) (t : Bool) (p : e.f true = t) (b : Bool)
+  : (boolEquiv t).f b = e.f b \elim t
+  | true => inv (lemTrue e p b)
+  | false => lemFalse e p b
+
+\func boolEquiv-ret_f (e : Equiv {Bool} {Bool}) : boolEquiv (e.f true) = e =>
+  Equiv.equals {_} {_} {boolEquiv (e.f true)} {e} (funExt (\lam b => sameFun e (e.f true) idp b))
+
+\func autEquiv : QEquiv {Equiv {Bool} {Bool}} {Bool} \cowith
+  | f e => e.f true
+  | ret b => boolEquiv b
+  | ret_f e => boolEquiv-ret_f e
+  | f_sec b => boolEquiv-f_sec b
+
+\func autQ : QEquiv {(Bool = Bool)} {Bool} \cowith
+  | f p => autEquiv.f ((univalence {Bool} {Bool}).f p)
+  | ret b => (univalence {Bool} {Bool}).ret (autEquiv.ret b)
+  | ret_f p => pmap (univalence {Bool} {Bool}).ret (autEquiv.ret_f ((univalence {Bool} {Bool}).f p)) *> (univalence {Bool} {Bool}).ret_f p
+  | f_sec b => pmap autEquiv.f ((univalence {Bool} {Bool}).f_sec (autEquiv.ret b)) *> autEquiv.f_sec b
+
+\func BoolAut : (Bool = Bool) = Bool =>
+  QEquiv-to-= autQ
 
 -- 7b. Докажите, что (n+m)-элементное множество равно размеченному объединению n- и m-элементных множеств
