@@ -1,17 +1,53 @@
-\import Function (o)
+\import Function (o, id)
 \import Logic
+\import Data.List (List, InList)
+\import Paths
+\import Paths.Meta
 \import lect12 \hiding (Int', pos, neg)
 
 
+\lemma recP {A : \Type} {B : \Prop} (t : TruncP A) (f : A -> B) : B =>
+  TruncP.rec {A} {B} (\lam (x y : B) => prop-pi) t f
+
 -- 1. Определите функцию negPred : Int -> Int такую, что negPred x = x, если x > 0, и negPred x = x - 1, если x <= 0
 
-\func negPred (x : Int) : Int => {?}
+\func negPred (x : Int) : Int \elim x
+  | pos 0 => neg 1
+  | pos (suc n) => pos (suc n)
+  | neg n => neg (suc n)
 
 -- 2. Определите функции сложения и умножения для Int
 
-\func \infixl 6 + (x y : Int) : Int => {?}
+\func natAdd (n m : Nat) : Nat \elim m
+  | 0 => n
+  | suc k => suc (natAdd n k)
 
-\func \infixl 7 * (x y : Int) : Int => {?}
+\func natMul (n m : Nat) : Nat \elim m
+  | 0 => 0
+  | suc k => natAdd n (natMul n k)
+
+\func natSub (n m : Nat) : Nat \elim n, m
+  | n, 0 => n
+  | 0, suc _ => 0
+  | suc n, suc m => natSub n m
+
+\func \infixl 6 + (x y : Int) : Int \elim x, y
+  | pos 0, y => y
+  | pos (suc n), pos m => pos (suc (natAdd n m))
+  | pos (suc n), neg 0 => pos (suc n)
+  | pos (suc n), neg (suc m) => pos (natSub n m)
+  | neg 0, y => y
+  | neg (suc n), pos 0 => neg (suc n)
+  | neg (suc n), pos (suc m) => pos (natSub m n)
+  | neg (suc n), neg m => neg (suc (natAdd n m))
+
+\func \infixl 7 * (x y : Int) : Int \elim x, y
+  | pos 0, y => pos 0
+  | pos (suc n), pos m => pos (natMul (suc n) m)
+  | pos (suc n), neg m => neg (natMul (suc n) m)
+  | neg 0, y => pos 0
+  | neg (suc n), pos m => neg (natMul (suc n) m)
+  | neg (suc n), neg m => pos (natMul (suc n) m)
 
 -- 3. Определите тип данных BinNat для бинарных натуральных чисел
 --    У него должно быть три конструктора: для 0, для чисел вида 2*n и чисел вида 2*n+1
@@ -19,6 +55,11 @@
 --    Используйте типы данных с условиями, чтобы вычислительно отождествить различные нули
 
 \data BinNat
+  | bzero
+  | bdouble BinNat \with {
+    | bzero => bzero
+  }
+  | bsucc BinNat
 
 -- 4. Докажите, что функция pred сюръективна
 
@@ -26,24 +67,29 @@
   | 0 => 0
   | suc n => n
 
-\func pred-is-sur : isSurj pred => {?}
+\func pred-is-sur : isSurj pred =>
+  \lam n => inP (suc n, idp)
 
 -- 5. Докажите, что функция suc не сюръективна
 
-\func suc-is-not-sur (p : isSurj suc) : Empty => {?}
+\lemma suc-is-not-sur (p : isSurj suc) : Empty =>
+  recP (p 0) (\lam (n, q) => \case q)
 
 -- 6. Пусть f : A -> B и g : B -> C ─ некоторые функции
 --    Докажите, что если f и g сюръективны, то g o f также сюръективна
 --    Докажите, что если g o f сюръективна, то g также сюръективна
 
-\func o-sur {A B C : \Type} (f : A -> B) (g : B -> C) (p : isSurj f) (q : isSurj g) : isSurj (g o f) => {?}
+\func o-sur {A B C : \Type} (f : A -> B) (g : B -> C) (p : isSurj f) (q : isSurj g) : isSurj (g o f) =>
+  \lam c => recP (q c) (\lam (b, r) =>
+    recP (p b) (\lam (a, s) => inP ((a, pmap g s *> r) : \Sigma (a : A) ((g o f) a = c))))
 
-\func o-sur' {A B C : \Type} (f : A -> B) (g : B -> C) (p : isSurj (g o f)) : isSurj g => {?}
+\func o-sur' {A B C : \Type} (f : A -> B) (g : B -> C) (p : isSurj (g o f)) : isSurj g =>
+  \lam c => TruncP.map (p c) (\lam (a, r) => (f a, r))
 
 -- 7. Определите множество конечных подмножеств множества A,
 --    то есть списков элементов A с точностью до перестановок и повторений элементов
 
-\data Set (A : \Set) : \Set
+\func Set (A : \Set) : \Set => Quotient (List A) InList.~
 
 -- 8. Докажите теорему Кантора
 
@@ -60,8 +106,13 @@
 \func cantor1 (A : \Set) : \Sigma (f : A -> Subs A) (isInj f)
   => (=, =-isInj)
 
-\func cantor2 (A : \Set) (f : A -> Subs A) (p : isSurj f) : Empty
-  => {?}
+\func cantorDiag {A : \Set} (f : A -> Subs A) : Subs A => \lam a => Not (f a a)
+
+\lemma cantor2 (A : \Set) (f : A -> Subs A) (p : isSurj f) : Empty =>
+  recP (p (cantorDiag f)) (\lam (a, h) =>
+    \let | e : f a a = Not (f a a) => pmap (\lam g => g a) h
+         | notP : Not (f a a) => \lam x => transport id e x x
+    \in notP (transport id (inv e) notP))
 
 -- Optional
 -- 9. Постройте функции Nat -> BinNat и BinNat -> Nat и докажите, что они взаимно обратны
